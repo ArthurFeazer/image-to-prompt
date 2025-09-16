@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image to prompt</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f4f8;
+        }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <div class="container mx-auto p-4 md:p-8 max-w-6xl">
+
+        <header class="text-center mb-12">
+            <h1 class="text-4xl md:text-6xl font-black text-[#0D1B2A] uppercase tracking-wide">Image to prompt</h1>
+            <p class="text-lg md:text-xl text-[#415A77] mt-2">Transformez une image en un prompt détaillé.</p>
+        </header>
+
+        <main class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            
+            <div class="md:col-span-2 bg-white rounded-2xl shadow-lg p-6 md:p-8">
+                <p class="text-center text-[#415A77] max-w-3xl mx-auto mb-8">
+                    Analysez une image pour en extraire un prompt détaillé.
+                </p>
+                <div class="flex flex-col items-center space-y-4">
+                    <input type="file" id="imageInput" accept="image/*" class="w-full max-w-xl text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-[#415A77] file:text-white hover:file:bg-[#1B263B] transition-colors duration-300" />
+                    <div id="imageDescLoadingIndicator" class="hidden text-[#415A77] font-semibold">Analyse de l'image...</div>
+                    <div id="imageDescOutputContainer" class="mt-4 w-full max-w-xl hidden bg-gray-100 rounded-lg p-4 shadow-inner">
+                        <textarea id="imageDescription" class="w-full p-2 border-none bg-transparent resize-none focus:outline-none" rows="4" readonly></textarea>
+                        <button id="copyDescBtn" class="mt-2 bg-[#1B263B] text-white text-xs font-semibold py-1 px-3 rounded-full hover:bg-[#35A7FF] transition-colors duration-300">
+                            Copier
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+
+        <footer class="text-center mt-12 py-4 border-t border-gray-200">
+            <p class="text-sm text-[#778DA9]">Développé avec l'API Gemini.</p>
+        </footer>
+
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const imageInput = document.getElementById('imageInput');
+            const imageDescription = document.getElementById('imageDescription');
+            const imageDescLoadingIndicator = document.getElementById('imageDescLoadingIndicator');
+            const imageDescOutputContainer = document.getElementById('imageDescOutputContainer');
+            const copyDescBtn = document.getElementById('copyDescBtn');
+
+            const analyzeImage = async (base64Image, mimeType) => {
+                const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=`;
+                const prompt = "Décris cette image en détail, en mentionnant le sujet, le style, l'éclairage, la composition et l'ambiance.";
+                const payload = {
+                    contents: [
+                        {
+                            role: "user",
+                            parts: [
+                                { text: prompt },
+                                {
+                                    inlineData: {
+                                        mimeType: mimeType, 
+                                        data: base64Image
+                                    }
+                                }
+                            ]
+                        }
+                    ],
+                };
+
+                let retries = 0;
+                const maxRetries = 3;
+                while (retries < maxRetries) {
+                    try {
+                        const response = await fetch(apiUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+
+                        if (!response.ok) {
+                            if (response.status === 429) {
+                                retries++;
+                                const delay = Math.pow(2, retries) * 1000;
+                                await new Promise(res => setTimeout(res, delay));
+                                continue;
+                            } else {
+                                throw new Error(`HTTP error! status: ${response.status}`);
+                            }
+                        }
+
+                        const result = await response.json();
+                        const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+                        if (text) {
+                            imageDescription.value = text;
+                        } else {
+                            imageDescription.value = "Description non trouvée. Veuillez réessayer.";
+                        }
+                        return;
+                    } catch (error) {
+                        imageDescription.value = "Erreur: " + error.message;
+                        return;
+                    }
+                }
+            };
+            
+            copyDescBtn.addEventListener('click', () => {
+                const textarea = document.getElementById('imageDescription');
+                textarea.select();
+                document.execCommand('copy');
+                const messageContainer = document.createElement('div');
+                messageContainer.textContent = "Description copiée !";
+                messageContainer.className = "bg-green-200 text-green-800 p-3 rounded-lg mt-4";
+                document.getElementById('imageDescOutputContainer').parentNode.insertBefore(messageContainer, document.getElementById('imageDescOutputContainer').nextSibling);
+                setTimeout(() => messageContainer.remove(), 2000);
+            });
+            
+            imageInput.addEventListener('change', (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                const reader = new FileReader();
+                reader.onloadstart = () => {
+                    imageDescLoadingIndicator.classList.remove('hidden');
+                    imageDescOutputContainer.classList.add('hidden');
+                    imageDescription.value = "";
+                };
+                reader.onload = async (e) => {
+                    const base64Image = e.target.result.split(',')[1];
+                    const mimeType = file.type;
+                    await analyzeImage(base64Image, mimeType);
+                    imageDescLoadingIndicator.classList.add('hidden');
+                    imageDescOutputContainer.classList.remove('hidden');
+                };
+                reader.onerror = () => {
+                    imageDescription.value = "Erreur lors du chargement du fichier.";
+                    imageDescLoadingIndicator.classList.add('hidden');
+                    imageDescOutputContainer.classList.remove('hidden');
+                };
+                reader.readAsDataURL(file);
+            });
+        });
+    </script>
+</body>
+</html>
